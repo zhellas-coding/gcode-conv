@@ -1,10 +1,13 @@
 """python test_convert.py  — comprobación mínima del conversor."""
 import hashlib
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 
-from convert import convert, load_config, pack_3mf
+import app
+import convert as conv
+from convert import convert, convert_file, load_config, pack_3mf
 
 SRC = """\
 M104 S180
@@ -115,7 +118,7 @@ with tempfile.TemporaryDirectory() as tmp:
         z.writestr('Metadata/slice_info.config', '<config><plate><metadata key="printer_model_id" value="N1"/>'
                    '<metadata key="prediction" value="1"/><filament id="1" type="PLA"/></plate></config>')
         z.writestr('Metadata/plate_1.png', b'png')
-    pack_3mf(out, tpl, dest, 754)
+    pack_3mf(out, tpl, dest, 754, 'N1')
     with zipfile.ZipFile(dest) as z:
         g = z.read('Metadata/plate_1.gcode').decode()
         # cabecera y configuración de la plantilla, con nuestros valores; después nuestro G-code
@@ -127,4 +130,48 @@ with tempfile.TemporaryDirectory() as tmp:
         assert z.read('Metadata/plate_1.gcode.md5').decode() == hashlib.md5(g.encode()).hexdigest().upper()
         assert 'value="754"' in z.read('Metadata/slice_info.config').decode()
         assert z.read('Metadata/plate_1.png') == b'png'
+
+# impresoras en carpetas propias, con "%" y BOM en el .ini
+with tempfile.TemporaryDirectory() as tmp:
+    original, conv.IMPRESORAS = conv.IMPRESORAS, Path(tmp)
+    try:
+        shutil.copytree(original / 'a1mini', Path(tmp, 'otra'))
+        ini = Path(tmp, 'otra', 'impresora.ini')
+        t = ini.read_text(encoding='utf-8').replace('nombre = Bambu Lab A1 mini', 'nombre = Otra') \
+            .replace('descripcion = Configuración estándar', 'descripcion = Flujo 100%')
+        ini.write_text(t, encoding='utf-8-sig')
+        cfg = load_config('otra')
+        assert cfg['nombre'] == 'Otra' and cfg['retracciones'][1] == 'Flujo 100%' and cfg['start'].parent == ini.parent
+        Path(tmp, 'rota').mkdir()
+        Path(tmp, 'rota', 'impresora.ini').write_text('sin secciones')
+        otra, rota = app.Api().inicio()['impresoras']  # una impresora mal configurada no impide usar las demás
+        assert 'error' not in otra and 'Error en' in rota['error']
+    finally:
+        conv.IMPRESORAS = original
+
+# nombre de salida
+assert app.validar_nombre('Sergi#45_A1mini.gcode.3mf', '3mf') is None
+for malo in ('', '.3mf', 'a.gcode', 'a/b.3mf', '..\\a.3mf', 'a:b.3mf', 'a?.3mf', 'CON.3mf'):
+    assert app.validar_nombre(malo, '3mf'), malo
+
+# convertir desde la interfaz: pide permiso para reemplazar y, si falla, conserva lo que había
+with tempfile.TemporaryDirectory() as tmp:
+    Path(tmp, 'a.gcode').write_text(SRC, encoding='utf-8')
+    Path(tmp, 'grande.gcode').write_text(SRC.replace('X100 Y120', 'X500 Y120'), encoding='utf-8')
+    api, dest = app.Api(), Path(tmp, 'a.3mf')
+    assert 'minutos' in api.convertir('a1mini', '1', tmp, 'a.gcode', tmp, 'a.3mf', False)
+    antes = dest.read_bytes()
+    assert api.convertir('a1mini', '1', tmp, 'a.gcode', tmp, 'a.3mf', False) == {'existe': True}
+    assert 'no cabe' in api.convertir('a1mini', '1', tmp, 'grande.gcode', tmp, 'a.3mf', True)['error']
+    try:
+        convert_file(Path(tmp, 'a.gcode'), dest, load_config(), plantilla=Path(tmp, 'a.gcode'))  # falla al empaquetar
+        raise AssertionError('aceptó una plantilla no válida')
+    except SystemExit:
+        pass
+    assert dest.read_bytes() == antes and api.listar(tmp) == ['a.gcode', 'grande.gcode']
+    assert sorted(p.name for p in Path(tmp).iterdir()) == ['a.3mf', 'a.gcode', 'grande.gcode']
+
+# vista 3D: solo lo extruido, centrado como al convertir
+tramos, piezas = app.recorrido(SRC, BASE)
+assert piezas == 1 and len(tramos) == 3 * 6 and [round(v, 1) for v in tramos[6:12]] == [80, 70, .1, 100, 110, .1]
 print('ok')

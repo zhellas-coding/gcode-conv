@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: 14px "Segoe UI", sans-serif; color: #1f2933; background: #f4f5f7; }
+button, input, select { font: inherit; color: inherit; padding: 6px 10px; border: 1px solid #a9b2bd; border-radius: 4px; background: #fff; }
+button:hover:enabled { background: #e8ecf1; }
+button:disabled { opacity: .5; }
+.principal { background: #1c5d99; border-color: #1c5d99; color: #fff; font-weight: 600; }
+.principal:hover:enabled { background: #164a7a; }
+:focus-visible { outline: 2px solid #1c5d99; outline-offset: 1px; }
+p { margin: 0; }
+
+header { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 12px; align-items: center; padding: 12px 16px; }
+header select { justify-self: start; min-width: 240px; }
+output { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; border-block: 1px solid #cfd5dc; }
+#panel { display: flex; flex-direction: column; min-height: 0; background: #fff; border-right: 1px solid #cfd5dc; }
+#buscar { margin: 8px; }
+#archivos { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: 0; }
+#archivos option { padding: 5px 12px; }
+#vista { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #e9ecf0; }
+#vista canvas { position: absolute; inset: 0; }
+#vista-texto { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; white-space: pre-line; }
+#medidas { position: absolute; left: 12px; bottom: 10px; z-index: 1; }
+
+footer { display: flex; gap: 12px; align-items: center; padding: 12px 16px; }
+#estado { flex: 1; white-space: pre-line; overflow-wrap: anywhere; max-height: 5.5em; overflow-y: auto; }
+.error { color: #b42318; }
+
+dialog { width: 520px; border: 1px solid #a9b2bd; border-radius: 8px; padding: 20px; color: inherit; }
+dialog::backdrop { background: rgb(0 0 0 / .35); }
+dialog form { display: grid; gap: 10px; }
+h2 { margin: 0; font-size: 18px; }
+#dialogo-aviso { color: #b42318; min-height: 1.4em; white-space: pre-line; overflow-wrap: anywhere; }
+.botones { display: flex; justify-content: flex-end; gap: 8px; }

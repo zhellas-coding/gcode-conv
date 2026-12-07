@@ -5,14 +5,15 @@ Uso: python convert.py entrada.gcode salida.gcode.3mf [--plantilla P.gcode.3mf]
 
   salida .gcode.3mf  recomendado: usa el AMS (el hueco se elige en la pantalla de
                      la impresora). Necesita una plantilla exportada de Bambu Studio
-                     (por defecto plantilla_a1mini.gcode.3mf junto a este script).
+                     (por defecto, la indicada en impresora.ini).
   salida .gcode      G-code normal; la impresora pide cargar el filamento a mano.
   --slot N           solo para .gcode: hueco del AMS lite (0-3), por defecto 0.
-  --retraccion N     usa el bloque [retraccionN] de a1mini.ini, por defecto 1.
+  --retraccion N     usa el bloque [retraccionN] de impresora.ini, por defecto 1.
+  --impresora X      usa la carpeta impresoras/X, por defecto a1mini.
 
 Sustituye el inicio/fin de la Genius por los de la A1 mini, centra la pieza en la
 cama, pasa la extrusión a relativa (M83), que es lo que usa Bambu, aplica la
-retracción y los ajustes de primera capa de a1mini.ini y añade el progreso (M73)
+retracción y los ajustes de primera capa de impresora.ini y añade el progreso (M73)
 para la pantalla. El resto del cuerpo (capas, temperaturas, ventilador y
 velocidades) se conserva tal cual.
 """
@@ -20,33 +21,46 @@ import argparse
 import configparser
 import hashlib
 import math
+import os
 import re
+import sys
 import zipfile
 from pathlib import Path
 
-HERE = Path(__file__).parent
+# en el .exe, impresoras/ está junto al ejecutable para poder editarla
+IMPRESORAS = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent / 'impresoras'
 WORD = re.compile(r'([XYE])(-?\d*\.?\d+)')
-A1MINI_MODEL_ID = 'N1'  # printer_model_id de la A1 mini en los .gcode.3mf de Bambu Studio
 PRIME_Z = 0.3  # altura mínima al bajar a cada pieza: Cookie Cutters baja a Z0 y purga con el nozzle contra la cama
 PRIME_F = 180  # mm/min máx. de la purga de cada pieza: la original (6 mm a 60 mm/s) es para bowden y en directo patina
 
 
-def load_config(path=HERE / 'a1mini.ini', retraccion=1):
-    cp = configparser.ConfigParser(inline_comment_prefixes=(';',))
+def load_config(impresora='a1mini', retraccion=1):
+    path = IMPRESORAS / impresora / 'impresora.ini'
+    cp = configparser.ConfigParser(inline_comment_prefixes=(';',), interpolation=None)
     cp.BOOLEAN_STATES = {'si': True, 'sí': True, 'no': False}
-    if not cp.read(path, encoding='utf-8'):
-        raise SystemExit(f'No encuentro el archivo de configuración {path}')
     try:
+        if not cp.read(path, encoding='utf-8-sig'):
+            raise SystemExit(f'No encuentro el archivo de configuración {path}')
         cfg = {k: cp.getfloat(s, k) for s, keys in (
             ('cama', ('ancho', 'fondo', 'alto', 'margen')),
             (f'retraccion{retraccion}', ('longitud', 'velocidad', 'velocidad_recuperacion', 'extra')),
             ('cabezal', ('delante', 'detras', 'izquierda', 'derecha', 'altura', 'holgura')),
             ('primera_capa', ('flujo',))) for k in keys}
         cfg['nivelado'] = cp.getboolean('primera_capa', 'nivelado')
+        for s, keys in (('general', ('nombre', 'start', 'end', 'plantilla', 'modelo')),
+                        ('salida', ('patron_nombre', 'extension'))):
+            cfg.update({k: cp.get(s, k) for k in keys})
+        for k in ('start', 'end', 'plantilla'):
+            cfg[k] = path.parent / cfg[k]
+        nums = sorted(int(m.group(1)) for m in (re.fullmatch(r'retraccion(\d+)', s) for s in cp.sections()) if m)
+        cfg['retracciones'] = {n: cp.get(f'retraccion{n}', 'descripcion', fallback='') or f'Retracción {n}'
+                               for n in nums}
     except (configparser.Error, ValueError) as e:
         raise SystemExit(f'Error en {path}: {e}')
     if cfg['longitud'] < 0 or cfg['extra'] < 0 or cfg['velocidad'] <= 0 or cfg['velocidad_recuperacion'] <= 0:
         raise SystemExit(f'Error en {path}: la retracción y el extra deben ser >= 0 y las velocidades > 0')
+    if cfg['extension'] not in ('3mf', 'gcode'):
+        raise SystemExit(f'Error en {path}: la extensión de salida debe ser 3mf o gcode')
     if any(cfg[k] < 0 for k in ('delante', 'detras', 'izquierda', 'derecha', 'altura', 'holgura')):
         raise SystemExit(f'Error en {path}: las medidas del cabezal no pueden ser negativas')
     if not 50 <= cfg['flujo'] <= 200:
@@ -227,7 +241,7 @@ def check_collisions(lines, cfg):
                         f'Riesgo de choque: al imprimir la pieza {k + 1}, el cabezal pasaría por encima de la '
                         f'pieza {j + 1}, ya impresa (nozzle en X{fmt(x0 + (x1 - x0) * t0, 1)} '
                         f'Y{fmt(y0 + (y1 - y0) * t0, 1)} Z{fmt(z0 + (z1 - z0) * t0, 1)}).\n'
-                        'Separa más las piezas en Cookie Cutters o revisa las medidas de [cabezal] en a1mini.ini.')
+                        'Separa más las piezas en Cookie Cutters o revisa las medidas de [cabezal] en impresora.ini.')
     return len(pieces)
 
 
@@ -285,10 +299,10 @@ def convert(src_text, slot=0, cfg=None):
     dx, dy = w / 2 - (x0 + x1) / 2, d / 2 - (y0 + y1) / 2
     x0, x1, y0, y1 = x0 + dx, x1 + dx, y0 + dy, y1 + dy
     if x0 < margin or y0 < margin or x1 > w - margin or y1 > d - margin:
-        raise SystemExit(f'La impresión mide {x1 - x0:.1f} x {y1 - y0:.1f} mm y no cabe en la cama de la A1 mini '
+        raise SystemExit(f'La impresión mide {x1 - x0:.1f} x {y1 - y0:.1f} mm y no cabe en la cama de la {cfg["nombre"]} '
                          f'({w:.0f} x {d:.0f} mm, con {margin:.0f} mm de margen).')
     if zmax > h:
-        raise SystemExit(f'La impresión mide {zmax:.1f} mm de alto y la A1 mini admite {h:.0f} mm.')
+        raise SystemExit(f'La impresión mide {zmax:.1f} mm de alto y la {cfg["nombre"]} admite {h:.0f} mm.')
 
     zup = min(zmax + 100, h)
     vals = {
@@ -300,8 +314,8 @@ def convert(src_text, slot=0, cfg=None):
         'G29FLAG': '' if cfg['nivelado'] else ';',
     }
 
-    def fill(name):
-        t = (HERE / name).read_text(encoding='utf-8')
+    def fill(path):
+        t = path.read_text(encoding='utf-8')
         for k, v in vals.items():
             t = t.replace('{' + k + '}', v)
         return t.splitlines()
@@ -317,7 +331,7 @@ def convert(src_text, slot=0, cfg=None):
          # como Bambu Studio: inicio/fin "Custom" quedan fuera de su comprobación de límites de cama
          # (la purga se hace fuera de ella); sin esto desactiva "Imprimir placa"
          '; FEATURE: Custom']
-        + fill('a1mini_start.gcode')
+        + fill(cfg['start'])
         + ['; MACHINE_START_GCODE_END',
            '; ===== convert.py: cuerpo original (Genius) desplazado '
            f'X{fmt(dx)} Y{fmt(dy)}, extrusión relativa, retracción {fmt(cfg["longitud"])} mm '
@@ -326,17 +340,17 @@ def convert(src_text, slot=0, cfg=None):
            'M83', 'G92 E0', f'M190 S{fmt(bed, 0)}', f'M109 S{fmt(nozzle, 0)}', '; FEATURE: Outer wall']
         + body
         + ['; FEATURE: Custom', '; MACHINE_END_GCODE_START']
-        + fill('a1mini_end.gcode')
+        + fill(cfg['end'])
     ) + '\n', secs
 
 
-def pack_3mf(gcode, template, dest, secs):
+def pack_3mf(gcode, template, dest, secs, modelo):
     """Crea dest (.gcode.3mf) copiando la plantilla de Bambu Studio con nuestro G-code dentro."""
     try:
         zin = zipfile.ZipFile(template)
     except (OSError, zipfile.BadZipFile) as e:
         raise SystemExit(f'No puedo abrir la plantilla {template}: {e}\n'
-                         'Expórtala desde Bambu Studio: lamina cualquier pieza para la A1 mini con un solo '
+                         'Expórtala desde Bambu Studio: lamina cualquier pieza para esta impresora con un solo '
                          'filamento PLA y usa "Exportar archivo de placa laminada" (ver README).')
     with zin:
         names = zin.namelist()
@@ -344,8 +358,8 @@ def pack_3mf(gcode, template, dest, secs):
             if 'Metadata/slice_info.config' in names else ''
         if 'Metadata/plate_1.gcode' not in names or not si:
             raise SystemExit(f'{template} no es un .gcode.3mf laminado de Bambu Studio (falta plate_1.gcode).')
-        if f'key="printer_model_id" value="{A1MINI_MODEL_ID}"' not in si:
-            raise SystemExit(f'La plantilla {template} no está laminada para una A1 mini.')
+        if f'key="printer_model_id" value="{modelo}"' not in si:
+            raise SystemExit(f'La plantilla {template} no está laminada para esta impresora (modelo {modelo}).')
         if any(re.match(r'Metadata/plate_\d+\.gcode$', n) and n != 'Metadata/plate_1.gcode' for n in names) \
                 or si.count('<filament ') != 1:
             raise SystemExit(f'La plantilla {template} debe tener una sola placa y un solo filamento.')
@@ -378,27 +392,38 @@ def pack_3mf(gcode, template, dest, secs):
                 zout.writestr('Metadata/plate_1.gcode.md5', md5)
 
 
+def convert_file(src, dest, cfg, slot=0, plantilla=None):
+    """Convierte src en dest (.gcode.3mf o .gcode según su extensión). Devuelve los segundos estimados."""
+    src, dest = Path(src), Path(dest)
+    if dest.resolve() == src.resolve():
+        raise SystemExit('La salida no puede sobrescribir la entrada.')
+    gcode, secs = convert(src.read_text(encoding='utf-8'), slot, cfg)
+    tmp = dest.with_name(dest.name + '.tmp')  # si algo falla, no deja un archivo a medias ni pierde el anterior
+    try:
+        if dest.suffix.lower() == '.3mf':
+            pack_3mf(gcode, plantilla or cfg['plantilla'], tmp, secs, cfg['modelo'])
+        else:
+            tmp.write_text(gcode, encoding='utf-8', newline='\n')
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return secs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('entrada')
     ap.add_argument('salida')
     ap.add_argument('--slot', type=int, default=0, choices=range(4), help='solo .gcode: hueco del AMS lite (0-3)')
-    ap.add_argument('--plantilla', default=HERE / 'plantilla_a1mini.gcode.3mf', type=Path,
+    ap.add_argument('--plantilla', type=Path,
                     help='solo .gcode.3mf: archivo laminado de Bambu Studio usado como plantilla')
+    ap.add_argument('--impresora', default='a1mini', help='carpeta de impresoras/ (por defecto a1mini)')
     ap.add_argument('--retraccion', type=int, default=1, metavar='N',
-                    help='bloque [retraccionN] de a1mini.ini (por defecto 1)')
+                    help='bloque [retraccionN] de impresora.ini (por defecto 1)')
     a = ap.parse_args()
-    if Path(a.salida).resolve() == Path(a.entrada).resolve():
-        raise SystemExit('La salida no puede sobrescribir la entrada.')
-    is_3mf = a.salida.lower().endswith('.3mf')
-    if is_3mf and a.slot:
+    if a.salida.lower().endswith('.3mf') and a.slot:
         raise SystemExit('Con .gcode.3mf el hueco del AMS se elige en la pantalla de la impresora: quita --slot.')
-    gcode, secs = convert(Path(a.entrada).read_text(encoding='utf-8'), a.slot,
-                          load_config(retraccion=a.retraccion))
-    if is_3mf:
-        pack_3mf(gcode, a.plantilla, a.salida, secs)
-    else:
-        Path(a.salida).write_text(gcode, encoding='utf-8', newline='\n')
+    secs = convert_file(a.entrada, a.salida, load_config(a.impresora, a.retraccion), a.slot, a.plantilla)
     print(f'OK -> {a.salida}  (impresión estimada: {int(secs // 60)} min, sin contar la preparación)')
 
 

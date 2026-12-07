@@ -1,2 +1,5 @@
 gcode-samples/
 salida/
+.venv/
+build/
+dist/

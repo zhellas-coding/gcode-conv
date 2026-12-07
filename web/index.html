@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Conversor de G-code</title>
+<link rel="stylesheet" href="app.css">
+<script type="importmap">{"imports": {"three": "./three/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <label for="impresora">Impresora</label>
+  <select id="impresora"></select>
+  <span></span>
+  <span>Origen</span>
+  <output id="origen"></output>
+  <button id="cambiar-origen" aria-label="Cambiar carpeta de origen">Cambiar...</button>
+  <span>Destino</span>
+  <output id="destino"></output>
+  <button id="cambiar-destino" aria-label="Cambiar carpeta de destino">Cambiar...</button>
+</header>
+<main>
+  <section id="panel">
+    <input id="buscar" type="search" placeholder="Buscar" aria-label="Buscar archivo">
+    <select id="archivos" size="2" aria-label="Archivos"></select>
+  </section>
+  <section id="vista">
+    <p id="vista-texto">Elige un archivo para ver la pieza.</p>
+    <p id="medidas"></p>
+  </section>
+</main>
+<footer>
+  <label for="retraccion">Retracción</label>
+  <select id="retraccion"></select>
+  <p id="estado" role="status"></p>
+  <button id="convertir" class="principal" disabled>Convertir</button>
+</footer>
+<dialog id="dialogo" aria-labelledby="dialogo-titulo">
+  <form id="formulario">
+    <h2 id="dialogo-titulo">Convertir archivo</h2>
+    <p>Retracción: <strong id="dialogo-retraccion"></strong></p>
+    <label for="nombre">Nombre del archivo de salida</label>
+    <input id="nombre" autocomplete="off" spellcheck="false">
+    <p id="dialogo-aviso" role="alert"></p>
+    <div class="botones">
+      <button type="button" id="cancelar">Cancelar</button>
+      <button id="aceptar" class="principal">Convertir</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
