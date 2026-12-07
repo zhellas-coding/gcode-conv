@@ -38,8 +38,8 @@ En la pantalla de la impresora se verá la miniatura de la pieza de la plantilla
 Desde la carpeta del proyecto:
 
 ```
-python convert.py <entrada.gcode> <salida.gcode.3mf> [--plantilla archivo.gcode.3mf]
-python convert.py <entrada.gcode> <salida.gcode> [--slot N]
+python convert.py <entrada.gcode> <salida.gcode.3mf> [--plantilla archivo.gcode.3mf] [--retraccion N]
+python convert.py <entrada.gcode> <salida.gcode> [--slot N] [--retraccion N]
 ```
 
 | Parámetro | Descripción |
@@ -48,6 +48,7 @@ python convert.py <entrada.gcode> <salida.gcode> [--slot N]
 | `salida` | Archivo que se genera. Su extensión decide el formato: `.gcode.3mf` o `.gcode`. No puede ser el mismo que la entrada. |
 | `--plantilla` | Solo para `.gcode.3mf`. Plantilla de Bambu Studio. Por defecto `plantilla_a1mini.gcode.3mf` en la carpeta del proyecto. |
 | `--slot N` | Solo para `.gcode`. Hueco del AMS lite: `0` a `3`. Por defecto `0`. En la práctica la impresora no usa el AMS con `.gcode` normales. |
+| `--retraccion N` | Usa el bloque `[retraccionN]` de `a1mini.ini`. Por defecto `1`. |
 
 Ejemplos:
 
@@ -73,10 +74,17 @@ fondo = 180   ; mm
 alto = 180    ; mm
 margen = 2    ; mm libres hasta el borde
 
-[retraccion]
+[retraccion1]
 longitud = 0.8                ; mm
 velocidad = 30                ; mm/s al retraer
 velocidad_recuperacion = 30   ; mm/s al recuperar
+extra = 0                     ; mm de filamento de más al recuperar
+
+[retraccion2]                 ; se elige con --retraccion 2
+longitud = 0.4
+velocidad = 30
+velocidad_recuperacion = 30
+extra = 0.03
 
 [cabezal]
 delante = 20
@@ -92,7 +100,7 @@ flujo = 100
 ```
 
 - **Cama**: si la impresión no cabe (contando el margen) o es más alta que `alto`, el script se detiene con un mensaje y no genera nada.
-- **Retracción**: los valores por defecto son los del perfil oficial de Bambu Studio para la A1 mini. Sustituyen las retracciones normales del original (~1,41 mm a 40 mm/s). Al recuperar se mantiene el pequeño extra de purga que traía el original. La retracción de 2,5 mm al terminar cada pieza y la purga al empezar cada pieza no se tocan.
+- **Retracción**: se usa `[retraccion1]` salvo que elijas otro bloque con `--retraccion N`; puedes añadir los que quieras. Los valores de `[retraccion1]` son los del perfil oficial de Bambu Studio para la A1 mini. Sustituyen las retracciones normales del original (~1,41 mm a 40 mm/s). Al recuperar se mantiene el pequeño extra de purga que traía el original. La retracción de 2,5 mm al terminar cada pieza y la purga al empezar cada pieza no se tocan.
 - **Cabezal**: medidas del cabezal de la A1 mini desde el centro del nozzle (delante = hacia el observador) y altura de su parte más baja sobre la punta del nozzle. Con archivos de varias piezas, que se imprimen una tras otra, el conversor comprueba que el cabezal nunca pase por encima de una pieza ya impresa mientras está más bajo que ella. `holgura` se suma a todas las medidas como margen de seguridad. Si hay riesgo, se detiene con `Riesgo de choque: ...` y no genera nada.
 - **`nivelado`**: con `si`, la impresora nivela la cama antes de cada impresión. Con `no`, decide la impresora: con `.gcode.3mf` usa la opción de nivelado de su pantalla; con un `.gcode` normal probablemente no nivela.
 - **`flujo`**: porcentaje de material en la primera capa de cada pieza. 100 deja el original. Súbelo a 110–115 si la base sale con huecos o se despega.
@@ -104,6 +112,16 @@ Los cortadores originales empiezan con una **primera capa muy fina, de 0,1 mm**.
 1. Deja `nivelado = si`. Es el valor por defecto.
 2. Limpia la placa con agua y jabón (o alcohol isopropílico). La grasa de los dedos es la causa más habitual de mala adherencia.
 3. Sube `flujo` en `[primera_capa]` a 110 y, si no basta, a 115.
+
+## Si el dibujo interior se parte
+
+En los cortadores con líneas interiores finas, la unión puede quedar débil donde el extrusor retrae o vuelve a empezar. Convierte esa pieza con el segundo bloque de retracción, que retrae menos y añade algo de material al recuperar:
+
+```
+python convert.py "gcode-samples/Sergi#45.gcode" "salida/Sergi#45_A1mini.gcode.3mf" --retraccion 2
+```
+
+Si aún se parte, sube `extra` en `[retraccion2]` a 0.05. Si salen bultos, bájalo; si salen hilos, sube `longitud`.
 
 ## Mensajes de error habituales
 

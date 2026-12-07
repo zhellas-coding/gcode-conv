@@ -8,6 +8,7 @@ Uso: python convert.py entrada.gcode salida.gcode.3mf [--plantilla P.gcode.3mf]
                      (por defecto plantilla_a1mini.gcode.3mf junto a este script).
   salida .gcode      G-code normal; la impresora pide cargar el filamento a mano.
   --slot N           solo para .gcode: hueco del AMS lite (0-3), por defecto 0.
+  --retraccion N     usa el bloque [retraccionN] de a1mini.ini, por defecto 1.
 
 Sustituye el inicio/fin de la Genius por los de la A1 mini, centra la pieza en la
 cama, pasa la extrusión a relativa (M83), que es lo que usa Bambu, aplica la
@@ -30,7 +31,7 @@ PRIME_Z = 0.3  # altura mínima al bajar a cada pieza: Cookie Cutters baja a Z0 
 PRIME_F = 180  # mm/min máx. de la purga de cada pieza: la original (6 mm a 60 mm/s) es para bowden y en directo patina
 
 
-def load_config(path=HERE / 'a1mini.ini'):
+def load_config(path=HERE / 'a1mini.ini', retraccion=1):
     cp = configparser.ConfigParser(inline_comment_prefixes=(';',))
     cp.BOOLEAN_STATES = {'si': True, 'sí': True, 'no': False}
     if not cp.read(path, encoding='utf-8'):
@@ -38,14 +39,14 @@ def load_config(path=HERE / 'a1mini.ini'):
     try:
         cfg = {k: cp.getfloat(s, k) for s, keys in (
             ('cama', ('ancho', 'fondo', 'alto', 'margen')),
-            ('retraccion', ('longitud', 'velocidad', 'velocidad_recuperacion')),
+            (f'retraccion{retraccion}', ('longitud', 'velocidad', 'velocidad_recuperacion', 'extra')),
             ('cabezal', ('delante', 'detras', 'izquierda', 'derecha', 'altura', 'holgura')),
             ('primera_capa', ('flujo',))) for k in keys}
         cfg['nivelado'] = cp.getboolean('primera_capa', 'nivelado')
     except (configparser.Error, ValueError) as e:
         raise SystemExit(f'Error en {path}: {e}')
-    if cfg['longitud'] < 0 or cfg['velocidad'] <= 0 or cfg['velocidad_recuperacion'] <= 0:
-        raise SystemExit(f'Error en {path}: la retracción debe ser >= 0 y las velocidades > 0')
+    if cfg['longitud'] < 0 or cfg['extra'] < 0 or cfg['velocidad'] <= 0 or cfg['velocidad_recuperacion'] <= 0:
+        raise SystemExit(f'Error en {path}: la retracción y el extra deben ser >= 0 y las velocidades > 0')
     if any(cfg[k] < 0 for k in ('delante', 'detras', 'izquierda', 'derecha', 'altura', 'holgura')):
         raise SystemExit(f'Error en {path}: las medidas del cabezal no pueden ser negativas')
     if not 50 <= cfg['flujo'] <= 200:
@@ -135,8 +136,8 @@ def transform(lines, dx, dy, cfg):
                 pending = -rel
                 code = f'{cmd} E{fmt(-cfg["longitud"], 5)} F{fmt(cfg["velocidad"] * 60, 0)}'
             elif pending:
-                # conserva el extra de purga del original (recuperado - retraído)
-                code = f'{cmd} E{fmt(rel - pending + cfg["longitud"], 5)} F{fmt(cfg["velocidad_recuperacion"] * 60, 0)}'
+                # conserva el extra de purga del original (recuperado - retraído) y suma el del .ini
+                code = f'{cmd} E{fmt(rel - pending + cfg["longitud"] + cfg["extra"], 5)} F{fmt(cfg["velocidad_recuperacion"] * 60, 0)}'
                 pending = 0.0
             else:
                 f = min([float(w[1:]) for w in words[1:] if w[0] == 'F'] + [PRIME_F])
@@ -320,7 +321,7 @@ def convert(src_text, slot=0, cfg=None):
         + ['; MACHINE_START_GCODE_END',
            '; ===== convert.py: cuerpo original (Genius) desplazado '
            f'X{fmt(dx)} Y{fmt(dy)}, extrusión relativa, retracción {fmt(cfg["longitud"])} mm '
-           f'a {fmt(cfg["velocidad"])}/{fmt(cfg["velocidad_recuperacion"])} mm/s, '
+           f'a {fmt(cfg["velocidad"])}/{fmt(cfg["velocidad_recuperacion"])} mm/s, extra {fmt(cfg["extra"])} mm, '
            f'flujo 1ª capa {fmt(cfg["flujo"])}% =====',
            'M83', 'G92 E0', f'M190 S{fmt(bed, 0)}', f'M109 S{fmt(nozzle, 0)}', '; FEATURE: Outer wall']
         + body
@@ -384,13 +385,16 @@ def main():
     ap.add_argument('--slot', type=int, default=0, choices=range(4), help='solo .gcode: hueco del AMS lite (0-3)')
     ap.add_argument('--plantilla', default=HERE / 'plantilla_a1mini.gcode.3mf', type=Path,
                     help='solo .gcode.3mf: archivo laminado de Bambu Studio usado como plantilla')
+    ap.add_argument('--retraccion', type=int, default=1, metavar='N',
+                    help='bloque [retraccionN] de a1mini.ini (por defecto 1)')
     a = ap.parse_args()
     if Path(a.salida).resolve() == Path(a.entrada).resolve():
         raise SystemExit('La salida no puede sobrescribir la entrada.')
     is_3mf = a.salida.lower().endswith('.3mf')
     if is_3mf and a.slot:
         raise SystemExit('Con .gcode.3mf el hueco del AMS se elige en la pantalla de la impresora: quita --slot.')
-    gcode, secs = convert(Path(a.entrada).read_text(encoding='utf-8'), a.slot)
+    gcode, secs = convert(Path(a.entrada).read_text(encoding='utf-8'), a.slot,
+                          load_config(retraccion=a.retraccion))
     if is_3mf:
         pack_3mf(gcode, a.plantilla, a.salida, secs)
     else:

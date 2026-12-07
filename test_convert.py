@@ -35,7 +35,7 @@ G1 Z13.8
 M104 S0
 """
 
-BASE = dict(load_config(), longitud=0.8, velocidad=30, velocidad_recuperacion=30, flujo=100, nivelado=True,
+BASE = dict(load_config(), longitud=0.8, velocidad=30, velocidad_recuperacion=30, extra=0, flujo=100, nivelado=True,
             delante=20, detras=75, izquierda=30, derecha=30, altura=5, holgura=3)
 out, secs = convert(SRC, slot=2, cfg=BASE)
 body = out[out.index('cuerpo original'):out.rindex('Bambu Lab A1 mini 0.4 machine')]
@@ -70,6 +70,17 @@ assert 'G1 E-0.5 F1500\n' in out and 'G1 E0.5189 F1200\n' in out
 assert 'G1 X80 Y70 E1.1 F1470' in out                      # flujo 110% solo en la primera capa
 assert 'G1 X100 Y110 E2.75' in out and 'G1 X90 Y80 E-2.5' in out and 'G1 X85 Y75 E0.4811' in out
 assert ';M1002 set_flag g29_before_print_flag=1' in out
+
+# bloques de retracción: 1 por defecto, otro a elegir, y error claro si no existe
+out2, _ = convert(SRC, cfg=dict(BASE, longitud=0.4, extra=0.03))
+assert 'G1 E-0.4 F1800\n' in out2 and 'G1 E0.4489 F1800\n' in out2   # 0.4 + 0.0189 original + 0.03
+assert 'G1 E6 F180\n' in out2                              # el extra no toca la purga de inicio de pieza
+assert load_config() == load_config(retraccion=1) != load_config(retraccion=2)
+try:
+    load_config(retraccion=99)
+    raise AssertionError('aceptó un bloque de retracción inexistente')
+except SystemExit as e:
+    assert 'retraccion99' in str(e), e
 
 # choques en impresión pieza a pieza: pieza 1 en X50-60 Y50-60 de 10 mm de alto, pieza 2 a la derecha
 def two_pieces(x, y=50):
